@@ -247,6 +247,7 @@ function Receipt(){
  $('#ph').onchange=e=>e.target.files[0]&&ocr(e.target.files[0]);
  if(lines.length)review();
 }
+function loadPaddle(){return window.paddleRead?Promise.resolve():new Promise((ok,no)=>{const a=document.createElement('script');a.src='ocr/ort.min.js';a.onload=()=>{const b=document.createElement('script');b.src='ocr/paddle.js';b.onload=ok;b.onerror=no;document.head.appendChild(b)};a.onerror=no;document.head.appendChild(a)})}
 function loadTess(){return window.Tesseract?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='ocr/tesseract.min.js';s.onload=ok;s.onerror=()=>no(new Error('Could not load the text reader. Open the app once with internet so it can save it.'));document.head.appendChild(s)})}
 /* shrink, greyscale and stretch contrast so the reader sees clean text */
 async function _unused(file){try{const bm=await createImageBitmap(file);const k=Math.min(1,1800/Math.max(bm.width,bm.height));
@@ -310,14 +311,18 @@ async function ocr(file){
   if(!worker2){try{worker2=await Tesseract.createWorker('rcpt',1,{workerPath:new URL('ocr/worker.min.js',location).href,corePath:new URL('ocr/',location).href,langPath:new URL('ocr/',location).href,gzip:true})}catch(e){worker2=null}}
   st.textContent='Preparing photo…';const imgs=await variants(file);
   // receipts are rows: read row by row (6), as columns (4), then as a page (3); keep the reading with the most priced lines
-  const v=i=>imgs[i]||imgs[0],W2=worker2||worker,tries=[[v(0),'6',worker],[v(0),'6',W2],[v(3),'6',worker],[v(1),'6',W2],[v(1),'6',worker],[v(3),'6',W2],[v(0),'4',worker],[v(0),'4',W2],[v(2),'6',worker],[v(2),'6',W2],[v(3),'3',worker]];let best=null;const reads=[];
-  const sumOk=g=>g.total!=null&&g.length&&Math.abs(g.reduce((a,x)=>a+x.price,0)-g.total)<.015;
-  for(let i=0;i<tries.length;i++){st.textContent=`Reading… pass ${i+1} of ${tries.length}`;
+  // PaddleOCR first: the newer reader. When its items add up to the total, that's the answer
+  const reads=[];let best=null;const sumOk=g=>g.total!=null&&g.length&&Math.abs(g.reduce((a,x)=>a+x.price,0)-g.total)<.015;
+  try{await loadPaddle();for(const vi of [0,3]){const im=imgs[vi]||imgs[0],bm=await createImageBitmap(im),cv=document.createElement('canvas');cv.width=bm.width;cv.height=bm.height;cv.getContext('2d').drawImage(bm,0,0);
+   const text=await paddleRead(cv,m=>st.textContent='Reading (new reader): '+m),got=parse(text),ok=sumOk(got);reads.push(got);
+   const score=(ok?1000:0)+got.length+got.filter(x=>x.match!=='new').length*.5;if(!best||score>best.score)best={score,got,text,ok};if(ok)break}}catch(e){console.warn('paddle',e)}
+  const v=i=>imgs[i]||imgs[0],W2=worker2||worker,tries=[[v(0),'6',worker],[v(0),'6',W2],[v(3),'6',worker],[v(1),'6',W2],[v(1),'6',worker],[v(3),'6',W2],[v(0),'4',worker],[v(0),'4',W2],[v(2),'6',worker],[v(2),'6',W2],[v(3),'3',worker]];
+  for(let i=0;!(best&&best.ok)&&i<tries.length;i++){st.textContent=`Reading… pass ${i+1} of ${tries.length}`;
    const wk=tries[i][2];await wk.setParameters({tessedit_pageseg_mode:tries[i][1],preserve_interword_spaces:'1'});
    const {data}=await wk.recognize(tries[i][0]);const got=parse(data.text),ok=sumOk(got),score=(ok?1000:0)+got.length+got.filter(x=>x.match!=='new').length*.5;reads.push(got);
    if(!best||score>best.score)best={score,got,text:data.text,ok};if(ok)break;
    // after a few readings, combine them: when the combination adds up to the total, stop
-   if(i>=2){const f=fuse(reads);if(f.ok){best={score:2000,got:f,text:best.text,ok:true};break}}}
+   if(reads.length>=3){const f=fuse(reads);if(f.ok){best={score:2000,got:f,text:best.text,ok:true};break}}}
   if(!best.ok&&reads.length>1){const f=fuse(reads);if(f.length>=best.got.length*.8)best={...best,got:f}}
   if(!best.ok){const g=best.got.map(x=>({...x}));g.total=best.got.total;if(repair(g,g.total))best={...best,got:g,ok:true}}
   raw=best.text||'';lines=best.got;
@@ -366,7 +371,7 @@ function amountAt(l){
  return{v:n(whole+'.'+d[1].padEnd(2,'0')),at:m.index+m[0].indexOf(m[1]),cents:d[1].length===2};
 }
 function parse(t){
- const clean=x=>x.replace(/[^A-Za-z0-9 .\-\/%&']/g,' ').replace(/(\d)O(?=\d|ML\b|G\b|KG\b)/g,'$10').replace(/\b(\d+)6\b/g,'$1G').replace(/\s+/g,' ').trim();
+ const clean=x=>x.replace(/(?<=[A-Za-z])0(?=[A-Za-z])/g,'O').replace(/([A-Za-z]{2})(\d)/g,'$1 $2').replace(/[^A-Za-z0-9 .\-\/%&']/g,' ').replace(/(\d)O(?=\d|ML\b|G\b|KG\b)/g,'$10').replace(/\b(\d+)6\b/g,'$1G').replace(/\s+/g,' ').trim();
  const item=(name,price)=>{const q=quick(name+' 0');return{name,price,qty:q.qty||0,unit:q.unit||'g',match:best(name),use:true}};
  const letters=s=>(s.match(/[A-Za-z]/g)||[]).length;
  const out=[];let pending=null,total=null,sub=null;const prices=[],names=[];
@@ -393,7 +398,8 @@ function parse(t){
  if(!out.length&&prices.length&&names.length){const k=Math.min(names.length,prices.length);for(let i=0;i<k;i++)out.push(item(names[names.length-k+i],prices[i]))}
  const r=out.filter(x=>x.price>0);r.total=sub??total;return r;
 }
-function best(name){const w=name.toLowerCase().split(/\W+/).filter(x=>x.length>2);let b='',bs=0;
+function best(name){const w=name.toLowerCase().split(/\W+/).filter(x=>x.length>2),flat=name.toLowerCase().replace(/[^a-z]/g,'');let b='',bs=0;
+ S.ing.forEach(i=>{const f=i.name.toLowerCase().replace(/[^a-z]/g,'');if(f.length>4&&flat.includes(f)&&f.length*2>bs){bs=f.length*2;b=i.id}});
  S.ing.forEach(i=>{const s=w.filter(x=>i.name.toLowerCase().includes(x)).length;if(s>bs){bs=s;b=i.id}});return b||'new'}
 function review(){
  const rv=$('#rv');if(!rv)return;
@@ -419,7 +425,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 8 (reader runs on your phone)</p><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 9 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>

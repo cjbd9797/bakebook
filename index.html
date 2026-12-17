@@ -255,7 +255,7 @@ async function _unused(file){try{const bm=await createImageBitmap(file);const k=
  for(let i=0;i<g.length;i++){const v=px[i*4]*.299+px[i*4+1]*.587+px[i*4+2]*.114;g[i]=v;if(v<lo)lo=v;if(v>hi)hi=v}
  const r=255/Math.max(1,hi-lo);for(let i=0;i<g.length;i++){const v=(g[i]-lo)*r;px[i*4]=px[i*4+1]=px[i*4+2]=v}
  x.putImageData(d,0,0);return await new Promise(ok=>c.toBlob(ok,'image/png'))}catch(e){return file}}
-let raw='',worker=null;
+let raw='',worker=null,worker2=null;
 /* a black-and-white version: each pixel compared with its neighbourhood, so shadows and faded print still separate from paper */
 /* clean-up versions of the photo for the reader:
    0 lighting flattened (shadows, folds and fading divided out), 1 the same in pure black and white, 2 plain greyscale */
@@ -275,6 +275,15 @@ async function variants(file){const out=[];try{const bm=await createImageBitmap(
   for(let i=0;i<g.length;i++){d0.data[i*4]=d0.data[i*4+1]=d0.data[i*4+2]=g[i];d0.data[i*4+3]=255}tx.putImageData(d0,0,0);
   const W2=Math.round(W*s),H2=Math.round(H*s);c2.width=W2;c2.height=H2;const x2=c2.getContext('2d',{willReadFrequently:true});x2.imageSmoothingQuality='high';x2.drawImage(t,0,0,W2,H2);
   const p2=x2.getImageData(0,0,W2,H2).data;W=W2;H=H2;g=new Float32Array(W*H);for(let i=0;i<g.length;i++)g[i]=p2[i*4]}
+ // straighten: the angle at which dark pixels fall into the sharpest rows
+ {const sW=Math.round(W/4),sH=Math.round(H/4),sm4=new Float32Array(sW*sH);let mean=0;for(let y=0;y<sH;y++)for(let X=0;X<sW;X++){const v=g[(y*4)*W+X*4];sm4[y*sW+X]=v;mean+=v}mean/=sm4.length;
+  const dark=[];for(let y=0;y<sH;y++)for(let X=0;X<sW;X++)if(sm4[y*sW+X]<mean*.72)dark.push(X-sW/2,y-sH/2);
+  const score=a=>{const t=a*Math.PI/180,cs=Math.cos(t),sn=Math.sin(t),rows=new Float32Array(sH*2);for(let i=0;i<dark.length;i+=2){const r=Math.round(dark[i+1]*cs-dark[i]*sn+sH);if(r>=0&&r<rows.length)rows[r]++}let v=0;for(const q of rows)v+=q*q;return v};
+  let ba=0,bs=score(0);for(let a=-8;a<=8;a+=.5){const v=score(a);if(v>bs){bs=v;ba=a}}for(let a=ba-.4;a<=ba+.4;a+=.1){const v=score(a);if(v>bs){bs=v;ba=a}}
+  if(Math.abs(ba)>=.3&&dark.length>200){const t=document.createElement('canvas');t.width=W;t.height=H;const tx=t.getContext('2d'),d0=tx.createImageData(W,H);
+   for(let i=0;i<g.length;i++){d0.data[i*4]=d0.data[i*4+1]=d0.data[i*4+2]=g[i];d0.data[i*4+3]=255}tx.putImageData(d0,0,0);
+   const r2=document.createElement('canvas');r2.width=W;r2.height=H;const rx=r2.getContext('2d',{willReadFrequently:true});rx.fillStyle='rgb(255,255,255)';rx.fillRect(0,0,W,H);
+   rx.translate(W/2,H/2);rx.rotate(-ba*Math.PI/180);rx.drawImage(t,-W/2,-H/2);const p3=rx.getImageData(0,0,W,H).data;for(let i=0;i<g.length;i++)g[i]=p3[i*4]}}
  c.width=W;c.height=H;x=c.getContext('2d',{willReadFrequently:true});const d=x.createImageData(W,H),o=d.data;for(let i=0;i<W*H;i++)o[i*4+3]=255;
  const put=async a=>{for(let i=0;i<a.length;i++)o[i*4]=o[i*4+1]=o[i*4+2]=a[i];x.putImageData(d,0,0);out.push(await new Promise(ok=>c.toBlob(ok,'image/png')))};
  // paper brightness: brightest value in each block (text removed), smoothed
@@ -298,13 +307,14 @@ async function ocr(file){
  try{await loadTess();
   if(!worker){worker=await Tesseract.createWorker('eng',1,{workerPath:new URL('ocr/worker.min.js',location).href,corePath:new URL('ocr/',location).href,langPath:new URL('ocr/',location).href,gzip:true,
    logger:x=>{if(x.status&&x.status!=='recognizing text')st.textContent=x.status+(x.progress?' '+Math.round(x.progress*100)+'%':'')}})}
+  if(!worker2){try{worker2=await Tesseract.createWorker('rcpt',1,{workerPath:new URL('ocr/worker.min.js',location).href,corePath:new URL('ocr/',location).href,langPath:new URL('ocr/',location).href,gzip:true})}catch(e){worker2=null}}
   st.textContent='Preparing photo…';const imgs=await variants(file);
   // receipts are rows: read row by row (6), as columns (4), then as a page (3); keep the reading with the most priced lines
-  const v=i=>imgs[i]||imgs[0],tries=[[v(0),'6'],[v(3),'6'],[v(1),'6'],[v(0),'4'],[v(3),'4'],[v(2),'6'],[v(1),'4'],[v(3),'3']];let best=null;const reads=[];
+  const v=i=>imgs[i]||imgs[0],W2=worker2||worker,tries=[[v(0),'6',worker],[v(0),'6',W2],[v(3),'6',worker],[v(1),'6',W2],[v(1),'6',worker],[v(3),'6',W2],[v(0),'4',worker],[v(0),'4',W2],[v(2),'6',worker],[v(2),'6',W2],[v(3),'3',worker]];let best=null;const reads=[];
   const sumOk=g=>g.total!=null&&g.length&&Math.abs(g.reduce((a,x)=>a+x.price,0)-g.total)<.015;
   for(let i=0;i<tries.length;i++){st.textContent=`Reading… pass ${i+1} of ${tries.length}`;
-   await worker.setParameters({tessedit_pageseg_mode:tries[i][1],preserve_interword_spaces:'1'});
-   const {data}=await worker.recognize(tries[i][0]);const got=parse(data.text),ok=sumOk(got),score=(ok?1000:0)+got.length+got.filter(x=>x.match!=='new').length*.5;reads.push(got);
+   const wk=tries[i][2];await wk.setParameters({tessedit_pageseg_mode:tries[i][1],preserve_interword_spaces:'1'});
+   const {data}=await wk.recognize(tries[i][0]);const got=parse(data.text),ok=sumOk(got),score=(ok?1000:0)+got.length+got.filter(x=>x.match!=='new').length*.5;reads.push(got);
    if(!best||score>best.score)best={score,got,text:data.text,ok};if(ok)break;
    // after a few readings, combine them: when the combination adds up to the total, stop
    if(i>=2){const f=fuse(reads);if(f.ok){best={score:2000,got:f,text:best.text,ok:true};break}}}
@@ -401,7 +411,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 6 (reader runs on your phone)</p><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 7 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>

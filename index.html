@@ -257,18 +257,42 @@ async function _unused(file){try{const bm=await createImageBitmap(file);const k=
  x.putImageData(d,0,0);return await new Promise(ok=>c.toBlob(ok,'image/png'))}catch(e){return file}}
 let raw='',worker=null;
 /* a black-and-white version: each pixel compared with its neighbourhood, so shadows and faded print still separate from paper */
-async function variants(file){const out=[];try{const bm=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bm.width,bm.height));
- const W=Math.round(bm.width*k),H=Math.round(bm.height*k),c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(bm,0,0,W,H);
- const d=x.getImageData(0,0,W,H),px=d.data,g=new Float32Array(W*H);let lo=255,hi=0;
- for(let i=0;i<g.length;i++){const v=px[i*4]*.299+px[i*4+1]*.587+px[i*4+2]*.114;g[i]=v;if(v<lo)lo=v;if(v>hi)hi=v}
- const r=255/Math.max(1,hi-lo);for(let i=0;i<g.length;i++){g[i]=(g[i]-lo)*r;px[i*4]=px[i*4+1]=px[i*4+2]=g[i]}
- x.putImageData(d,0,0);out.push(await new Promise(ok=>c.toBlob(ok,'image/png')));
- const I=new Float64Array((W+1)*(H+1));for(let y=0;y<H;y++){let row=0;for(let X=0;X<W;X++){row+=g[y*W+X];I[(y+1)*(W+1)+X+1]=I[y*(W+1)+X+1]+row}}
- const s2=Math.max(8,Math.round(W/16)>>1);
- for(let y=0;y<H;y++)for(let X=0;X<W;X++){const x1=Math.max(0,X-s2),x2=Math.min(W,X+s2),y1=Math.max(0,y-s2),y2=Math.min(H,y+s2);
-  const sum=I[y2*(W+1)+x2]-I[y1*(W+1)+x2]-I[y2*(W+1)+x1]+I[y1*(W+1)+x1],mean=sum/((x2-x1)*(y2-y1));const v=g[y*W+X]<mean*0.86?0:255;px[(y*W+X)*4]=px[(y*W+X)*4+1]=px[(y*W+X)*4+2]=v}
- x.putImageData(d,0,0);out.push(await new Promise(ok=>c.toBlob(ok,'image/png')));
+/* clean-up versions of the photo for the reader:
+   0 lighting flattened (shadows, folds and fading divided out), 1 the same in pure black and white, 2 plain greyscale */
+async function variants(file){const out=[];try{const bm=await createImageBitmap(file);let k=Math.min(1,2200/Math.max(bm.width,bm.height));
+ let W=Math.round(bm.width*k),H=Math.round(bm.height*k);const c=document.createElement('canvas');c.width=W;c.height=H;let x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bm,0,0,W,H);
+ let px=x.getImageData(0,0,W,H).data,g=new Float32Array(W*H);for(let i=0;i<g.length;i++)g[i]=px[i*4]*.299+px[i*4+1]*.587+px[i*4+2]*.114;
+ const g0=g.slice(),W0=W,H0=H;
+ // crop to the paper: rows and columns that are mostly bright
+ {let mean=0;for(const v of g)mean+=v;mean/=g.length;const th=Math.max(90,mean*.9),rows=new Float32Array(H),cols=new Float32Array(W);
+  for(let y=0;y<H;y++)for(let X=0;X<W;X++)if(g[y*W+X]>th){rows[y]++;cols[X]++}
+  const span=(a,len,lim)=>{let s=0,e=len-1;while(s<len&&a[s]<lim)s++;while(e>s&&a[e]<lim)e--;return[s,e]};
+  const[y0,y1]=span(rows,H,W*.25),[x0,x1]=span(cols,W,H*.25),pad=Math.round(Math.min(W,H)*.02);
+  const cx0=Math.max(0,x0-pad),cy0=Math.max(0,y0-pad),cw=Math.min(W,x1+pad)-cx0,ch=Math.min(H,y1+pad)-cy0;
+  if(cw>W*.3&&ch>H*.3&&cw*ch<W*H*.92){const n2=new Float32Array(cw*ch);for(let y=0;y<ch;y++)for(let X=0;X<cw;X++)n2[y*cw+X]=g[(y+cy0)*W+X+cx0];g=n2;W=cw;H=ch}}
+ // receipts read best with the paper around 1100-1600px wide
+ if(W<1000||W>1700){const s=Math.min(2.2,1300/W),c2=document.createElement('canvas'),t=document.createElement('canvas');t.width=W;t.height=H;const tx=t.getContext('2d'),d0=tx.createImageData(W,H);
+  for(let i=0;i<g.length;i++){d0.data[i*4]=d0.data[i*4+1]=d0.data[i*4+2]=g[i];d0.data[i*4+3]=255}tx.putImageData(d0,0,0);
+  const W2=Math.round(W*s),H2=Math.round(H*s);c2.width=W2;c2.height=H2;const x2=c2.getContext('2d',{willReadFrequently:true});x2.imageSmoothingQuality='high';x2.drawImage(t,0,0,W2,H2);
+  const p2=x2.getImageData(0,0,W2,H2).data;W=W2;H=H2;g=new Float32Array(W*H);for(let i=0;i<g.length;i++)g[i]=p2[i*4]}
+ c.width=W;c.height=H;x=c.getContext('2d',{willReadFrequently:true});const d=x.createImageData(W,H),o=d.data;for(let i=0;i<W*H;i++)o[i*4+3]=255;
+ const put=async a=>{for(let i=0;i<a.length;i++)o[i*4]=o[i*4+1]=o[i*4+2]=a[i];x.putImageData(d,0,0);out.push(await new Promise(ok=>c.toBlob(ok,'image/png')))};
+ // paper brightness: brightest value in each block (text removed), smoothed
+ const B=Math.max(8,Math.round(W/90)),bw=Math.ceil(W/B),bh=Math.ceil(H/B),mx=new Float32Array(bw*bh);
+ for(let y=0;y<H;y++)for(let X=0;X<W;X++){const j=((y/B)|0)*bw+((X/B)|0);if(g[y*W+X]>mx[j])mx[j]=g[y*W+X]}
+ const sm=new Float32Array(bw*bh);for(let y=0;y<bh;y++)for(let X=0;X<bw;X++){let s=0,c3=0;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const yy=y+dy,xx=X+dx;if(yy>=0&&yy<bh&&xx>=0&&xx<bw){s+=mx[yy*bw+xx];c3++}}sm[y*bw+X]=s/c3}
+ const flat=new Float32Array(W*H);for(let y=0;y<H;y++){const fy=Math.min(bh-1.001,Math.max(0,y/B-.5)),y0=fy|0,ty=fy-y0;for(let X=0;X<W;X++){const fx=Math.min(bw-1.001,Math.max(0,X/B-.5)),x0=fx|0,tx=fx-x0;
+  const bgv=(sm[y0*bw+x0]*(1-tx)+sm[y0*bw+x0+1]*tx)*(1-ty)+(sm[(y0+1)*bw+x0]*(1-tx)+sm[(y0+1)*bw+x0+1]*tx)*ty;flat[y*W+X]=Math.min(255,g[y*W+X]/Math.max(20,bgv)*255)}}
+ // stretch so the darkest 1% is black
+ const h=new Uint32Array(256);for(const v of flat)h[v|0]++;let lo=0,acc=0;while(lo<255&&(acc+=h[lo])<flat.length*.01)lo++;
+ for(let i=0;i<flat.length;i++)flat[i]=Math.max(0,Math.min(255,(flat[i]-lo)/Math.max(1,250-lo)*255));
+ await put(flat);
+ const bin=new Float32Array(W*H);for(let i=0;i<bin.length;i++)bin[i]=flat[i]<170?0:255;await put(bin);
+ await put(g);
+ {let lo=255,hi=0;for(const v of g0){if(v<lo)lo=v;if(v>hi)hi=v}const r=255/Math.max(1,hi-lo);c.width=W0;c.height=H0;const d3=x.createImageData(W0,H0);
+  for(let i=0;i<g0.length;i++){d3.data[i*4]=d3.data[i*4+1]=d3.data[i*4+2]=(g0[i]-lo)*r;d3.data[i*4+3]=255}x.putImageData(d3,0,0);out.push(await new Promise(ok=>c.toBlob(ok,'image/png')))}
  }catch(e){out.push(file)}return out}
+
 async function ocr(file){
  const st=$('#st');st.textContent='Loading text reader…';
  try{await loadTess();
@@ -276,27 +300,80 @@ async function ocr(file){
    logger:x=>{if(x.status&&x.status!=='recognizing text')st.textContent=x.status+(x.progress?' '+Math.round(x.progress*100)+'%':'')}})}
   st.textContent='Preparing photo…';const imgs=await variants(file);
   // receipts are rows: read row by row (6), as columns (4), then as a page (3); keep the reading with the most priced lines
-  const tries=[[imgs[0],'6'],[imgs[0],'4'],[imgs[1]||imgs[0],'6'],[imgs[1]||imgs[0],'4'],[imgs[0],'3']];let best=null;
+  const v=i=>imgs[i]||imgs[0],tries=[[v(0),'6'],[v(3),'6'],[v(1),'6'],[v(0),'4'],[v(3),'4'],[v(2),'6'],[v(1),'4'],[v(3),'3']];let best=null;const reads=[];
+  const sumOk=g=>g.total!=null&&g.length&&Math.abs(g.reduce((a,x)=>a+x.price,0)-g.total)<.015;
   for(let i=0;i<tries.length;i++){st.textContent=`Reading… pass ${i+1} of ${tries.length}`;
    await worker.setParameters({tessedit_pageseg_mode:tries[i][1],preserve_interword_spaces:'1'});
-   const {data}=await worker.recognize(tries[i][0]);const got=parse(data.text),score=got.length+got.filter(x=>x.match!=='new').length*.5;
-   if(!best||score>best.score)best={score,got,text:data.text};if(best.got.length>=8&&i>=1)break}
+   const {data}=await worker.recognize(tries[i][0]);const got=parse(data.text),ok=sumOk(got),score=(ok?1000:0)+got.length+got.filter(x=>x.match!=='new').length*.5;reads.push(got);
+   if(!best||score>best.score)best={score,got,text:data.text,ok};if(ok)break;
+   // after a few readings, combine them: when the combination adds up to the total, stop
+   if(i>=2){const f=fuse(reads);if(f.ok){best={score:2000,got:f,text:best.text,ok:true};break}}}
+  if(!best.ok&&reads.length>1){const f=fuse(reads);if(f.length>=best.got.length*.8)best={...best,got:f}}
   raw=best.text||'';lines=best.got;
-  st.textContent=lines.length?`Found ${lines.length} priced lines. Check them below.`:'No priced lines found. See what the reader saw below, or add lines by hand.';review();
+  st.textContent=lines.length?`Found ${lines.length} priced lines`+(best.ok?' (they add up to the receipt total ✓).':'. Check them below.'):'No priced lines found. See what the reader saw below, or add lines by hand.';review();
  }catch(e){st.textContent=e.message}
 }
+/* several readings of one receipt -> one list. Items are lined up by name; each takes the price most readings agree on,
+   and when the receipt's total is known, the combination of candidate prices that adds up to it wins */
+function fuse(reads){
+ const tok=s=>new Set(s.toUpperCase().replace(/[^A-Z ]/g,' ').split(/\s+/).filter(w=>w.length>1));
+ const sim=(a,b)=>{const A=tok(a),B=tok(b);if(!A.size||!B.size)return 0;let i=0;A.forEach(w=>B.has(w)&&i++);return i/Math.max(A.size,B.size)};
+ const groups=[];
+ reads.forEach((r,ri)=>{let last=-1;r.forEach(it=>{let gi=-1,bs=.49;groups.forEach((g,k)=>{if(g.from.has(ri))return;const s=sim(g.name,it.name)+(k>last?.05:0);if(s>bs){bs=s;gi=k}});
+  if(gi<0){groups.splice(last+1,0,{name:it.name,from:new Set(),votes:new Map(),items:[]});gi=last+1}
+  const g=groups[gi];g.from.add(ri);g.items.push(it);const key=it.price.toFixed(2);g.votes.set(key,(g.votes.get(key)||0)+1);last=gi})});
+ const totals=reads.map(r=>r.total).filter(v=>v!=null),tv=new Map();totals.forEach(v=>tv.set(v.toFixed(2),(tv.get(v.toFixed(2))||0)+1));
+ const total=[...tv.entries()].sort((a,b)=>b[1]-a[1])[0]?.[0];
+ const opts=groups.map(g=>[...g.votes.entries()].sort((a,b)=>b[1]-a[1]).map(([p,c])=>({p:+p,c})));
+ const keepMost=g=>g.from.size>=Math.max(1,reads.length*.34);
+ let pick=null;
+ if(total!=null){const T=Math.round(+total*100),cand=groups.map((g,i)=>({i,o:opts[i]}));
+  // depth-first over candidate prices, at most a few per item; an item may be left out only if few readings saw it
+  let tries=0;const go=(k,sum,chosen)=>{if(++tries>20000||pick)return;if(k===cand.length){if(sum===T)pick=chosen.slice();return}
+   const {i,o}=cand[k];for(const x of o.slice(0,4)){chosen.push({i,p:x.p});go(k+1,sum+Math.round(x.p*100),chosen);chosen.pop();if(pick)return}
+   if(!keepMost(groups[i]))go(k+1,sum,chosen)};go(0,0,[])}
+ const res=(pick?pick.map(({i,p})=>({g:groups[i],p})):groups.filter(keepMost).map((g,i)=>({g,p:opts[groups.indexOf(g)][0].p})))
+  .map(({g,p})=>{const named=g.items.slice().sort((a,b)=>(b.match!=='new')-(a.match!=='new')||b.name.length-a.name.length);return{...named[0],price:p}});
+ res.total=total!=null?+total:null;res.ok=!!pick;return res;
+}
+/* receipt text -> items. Reads line by line: a name line may be followed by its "2 x 45.00   90.00" line */
+const SKIP=/\b(sub ?-?total|total|change|cash|vat|tax|amount ?due|tendered|card|balance|discount|thank|receipt|tin|vatable|exempt|zero.?rated|payment|gcash|qty|items?|amount|cashier|invoice|serial|rounding|round|tel|date|time|member|points?)\b/i;
+const TOTRE=/\b(grand ?total|total ?due|total ?amount|total|amount ?due)\b/i,SUBRE=/\bsub ?-?total\b/i;
+/* the last amount on a line: decides which of . and , is the decimal mark */
+function amountAt(l){
+ const m=l.match(/(?:^|[^\d])((?:\d{1,3}(?:[.,']\d{3})+|\d+)(?:\s?[.,]\s?\d{1,2})?)\s*(?:[A-Za-z*#|_~\-=\"'›»]{0,3})\s*$/);
+ if(!m)return null;let s=m[1].replace(/\s/g,'');const d=s.match(/[.,](\d{1,2})$/);
+ if(!d)return null; // amounts on receipts always show cents
+ const whole=s.slice(0,s.length-d[0].length).replace(/[.,']/g,'');if(!whole.length||whole.length>6)return null;
+ return{v:n(whole+'.'+d[1].padEnd(2,'0')),at:m.index+m[0].indexOf(m[1]),cents:d[1].length===2};
+}
 function parse(t){
- const skip=/total|subtotal|change|cash|vat|tax|amount due|tendered|card|balance|discount|thank|receipt|store/i;
- const time=/\b\d{1,2}:\d{2}\b/;const PR=/(\d{1,3}(?:[,.]\d{3})*|\d+)\s?[.,]\s?(\d{0,2})\s*[A-Za-z*|_~\-=\"']{0,3}\s*$/;
- const clean=x=>x.replace(/[^A-Za-z0-9 .\-\/%]/g,' ').replace(/(\d)O(?=\d|ML\b|G\b|KG\b)/g,'$10').replace(/\b(\d+)6\b/g,'$1G').replace(/\s+/g,' ').trim();
+ const clean=x=>x.replace(/[^A-Za-z0-9 .\-\/%&']/g,' ').replace(/(\d)O(?=\d|ML\b|G\b|KG\b)/g,'$10').replace(/\b(\d+)6\b/g,'$1G').replace(/\s+/g,' ').trim();
  const item=(name,price)=>{const q=quick(name+' 0');return{name,price,qty:q.qty||0,unit:q.unit||'g',match:best(name),use:true}};
- const out=[],names=[],prices=[];
- t.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{if(skip.test(l)||time.test(l))return;
-  const pm=l.match(PR),price=pm?n(pm[1].replace(/[,.]/g,'')+'.'+(pm[2]||'0').padEnd(2,'0')):0,name=clean(pm?l.slice(0,pm.index):l),letters=(name.match(/[A-Za-z]/g)||[]).length;
-  if(pm&&letters>=3)out.push(item(name,price));else if(pm)prices.push(price);else if(letters>=3&&!/^\d{4}-/.test(l))names.push(name)});
+ const letters=s=>(s.match(/[A-Za-z]/g)||[]).length;
+ const out=[];let pending=null,total=null,sub=null;const prices=[],names=[];
+ for(let l of t.split('\n')){
+  l=l.replace(/([\s₱P])([\dOoLlISB]{1,3}(?:[.,][\dOoLlISB]{3})*[.,][\dOoLlISB]{2})(?=\s*[A-Za-z*#]{0,2}\s*$)/,(m,a,b)=>/\d/.test(b)?a+b.replace(/[Oo]/g,'0').replace(/[LlI]/g,'1').replace(/S/g,'5').replace(/B/g,'8'):m).replace(/[₱£$€¥]|\bPHP\b|\bRM\b/g,' ').replace(/\s+/g,' ').trim();if(!l)continue;
+  const a=amountAt(l);
+  if(TOTRE.test(l)&&!SUBRE.test(l)&&a&&total==null){total=a.v;pending=null;continue}
+  if(SUBRE.test(l)&&a){sub=a.v;pending=null;continue}
+  if(SKIP.test(l)||/\b\d{1,2}:\d{2}\b/.test(l)||/^\D*\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}/.test(l)||/^\d{8,}$/.test(l.replace(/\s/g,''))){if(!a)pending=null;continue}
+  if(!a){if(letters(l)>=3)pending=clean(l),names.push(pending);continue}
+  let left=l.slice(0,a.at).replace(/\s+[PpFf1]\s*$/,'').trim();
+  // "2 x 45.00" before the amount: a quantity line that belongs to the name above it
+  const qm=left.match(/^(.*?)(\d{1,3})\s*[xX×@*]+\s*((?:\d{1,3}[.,])?\d+[.,]\d{1,2})\s*$/);
+  let price=a.v;
+  if(qm){const q=+qm[2],u=n(qm[3].replace(/[.,](?=\d{3})/g,'').replace(',','.'));if(q*u>0&&Math.abs(q*u-price)>.01&&String(price.toFixed(2)).replace('.','').includes(String((q*u).toFixed(2)).replace('.','')))price=Math.round(q*u*100)/100;
+   const own=clean(qm[1]);if(letters(own)>=3){out.push(item(own,price));pending=null;continue}
+   if(pending){out.push(item(pending,price));pending=null}continue}
+  const name=clean(left);
+  if(letters(name)>=3){out.push(item(name,price));pending=null}
+  else if(pending&&letters(name)===0){out.push(item(pending,price));pending=null}
+  else prices.push(price);
+ }
  // names and prices read as separate columns: pair them in order
- if(prices.length&&names.length)for(let i=0;i<Math.min(names.length,prices.length);i++)out.push(item(names[names.length-Math.min(names.length,prices.length)+i],prices[i]));
- return out.filter(x=>x.price>0);
+ if(!out.length&&prices.length&&names.length){const k=Math.min(names.length,prices.length);for(let i=0;i<k;i++)out.push(item(names[names.length-k+i],prices[i]))}
+ const r=out.filter(x=>x.price>0);r.total=sub??total;return r;
 }
 function best(name){const w=name.toLowerCase().split(/\W+/).filter(x=>x.length>2);let b='',bs=0;
  S.ing.forEach(i=>{const s=w.filter(x=>i.name.toLowerCase().includes(x)).length;if(s>bs){bs=s;b=i.id}});return b||'new'}
@@ -324,7 +401,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 5 (reader runs on your phone)</p><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 6 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>

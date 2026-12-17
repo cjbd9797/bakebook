@@ -247,30 +247,52 @@ function Receipt(){
  $('#ph').onchange=e=>e.target.files[0]&&ocr(e.target.files[0]);
  if(lines.length)review();
 }
-function loadTess(){return window.Tesseract?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=()=>no(new Error('Could not load the text reader. Connect to the internet once so it can download.'));document.head.appendChild(s)})}
+function loadTess(){return window.Tesseract?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='ocr/tesseract.min.js';s.onload=ok;s.onerror=()=>no(new Error('Could not load the text reader. Open the app once with internet so it can save it.'));document.head.appendChild(s)})}
 /* shrink, greyscale and stretch contrast so the reader sees clean text */
-async function prep(file){try{const bm=await createImageBitmap(file);const k=Math.min(1,1800/Math.max(bm.width,bm.height));
+async function _unused(file){try{const bm=await createImageBitmap(file);const k=Math.min(1,1800/Math.max(bm.width,bm.height));
  const c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);const x=c.getContext('2d');x.drawImage(bm,0,0,c.width,c.height);
  const d=x.getImageData(0,0,c.width,c.height),px=d.data;let lo=255,hi=0;const g=new Uint8ClampedArray(px.length/4);
  for(let i=0;i<g.length;i++){const v=px[i*4]*.299+px[i*4+1]*.587+px[i*4+2]*.114;g[i]=v;if(v<lo)lo=v;if(v>hi)hi=v}
  const r=255/Math.max(1,hi-lo);for(let i=0;i<g.length;i++){const v=(g[i]-lo)*r;px[i*4]=px[i*4+1]=px[i*4+2]=v}
  x.putImageData(d,0,0);return await new Promise(ok=>c.toBlob(ok,'image/png'))}catch(e){return file}}
-let raw='';
+let raw='',worker=null;
+/* a black-and-white version: each pixel compared with its neighbourhood, so shadows and faded print still separate from paper */
+async function variants(file){const out=[];try{const bm=await createImageBitmap(file);const k=Math.min(1,2000/Math.max(bm.width,bm.height));
+ const W=Math.round(bm.width*k),H=Math.round(bm.height*k),c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(bm,0,0,W,H);
+ const d=x.getImageData(0,0,W,H),px=d.data,g=new Float32Array(W*H);let lo=255,hi=0;
+ for(let i=0;i<g.length;i++){const v=px[i*4]*.299+px[i*4+1]*.587+px[i*4+2]*.114;g[i]=v;if(v<lo)lo=v;if(v>hi)hi=v}
+ const r=255/Math.max(1,hi-lo);for(let i=0;i<g.length;i++){g[i]=(g[i]-lo)*r;px[i*4]=px[i*4+1]=px[i*4+2]=g[i]}
+ x.putImageData(d,0,0);out.push(await new Promise(ok=>c.toBlob(ok,'image/png')));
+ const I=new Float64Array((W+1)*(H+1));for(let y=0;y<H;y++){let row=0;for(let X=0;X<W;X++){row+=g[y*W+X];I[(y+1)*(W+1)+X+1]=I[y*(W+1)+X+1]+row}}
+ const s2=Math.max(8,Math.round(W/16)>>1);
+ for(let y=0;y<H;y++)for(let X=0;X<W;X++){const x1=Math.max(0,X-s2),x2=Math.min(W,X+s2),y1=Math.max(0,y-s2),y2=Math.min(H,y+s2);
+  const sum=I[y2*(W+1)+x2]-I[y1*(W+1)+x2]-I[y2*(W+1)+x1]+I[y1*(W+1)+x1],mean=sum/((x2-x1)*(y2-y1));const v=g[y*W+X]<mean*0.86?0:255;px[(y*W+X)*4]=px[(y*W+X)*4+1]=px[(y*W+X)*4+2]=v}
+ x.putImageData(d,0,0);out.push(await new Promise(ok=>c.toBlob(ok,'image/png')));
+ }catch(e){out.push(file)}return out}
 async function ocr(file){
  const st=$('#st');st.textContent='Loading text reader…';
- try{await loadTess();st.textContent='Preparing photo…';const img=await prep(file);
-  const {data}=await Tesseract.recognize(img,'eng',{logger:x=>{if(x.status)st.textContent=`${x.status} ${x.progress?Math.round(x.progress*100)+'%':''}`}});
-  raw=data.text||'';lines=parse(raw);st.textContent=lines.length?`Found ${lines.length} priced lines.`:'No priced lines found. See what the reader saw below, or try a straighter, closer photo.';review();
+ try{await loadTess();
+  if(!worker){worker=await Tesseract.createWorker('eng',1,{workerPath:new URL('ocr/worker.min.js',location).href,corePath:new URL('ocr/',location).href,langPath:new URL('ocr/',location).href,gzip:true,
+   logger:x=>{if(x.status&&x.status!=='recognizing text')st.textContent=x.status+(x.progress?' '+Math.round(x.progress*100)+'%':'')}})}
+  st.textContent='Preparing photo…';const imgs=await variants(file);
+  // receipts are rows: read row by row (6), as columns (4), then as a page (3); keep the reading with the most priced lines
+  const tries=[[imgs[0],'6'],[imgs[0],'4'],[imgs[1]||imgs[0],'6'],[imgs[1]||imgs[0],'4'],[imgs[0],'3']];let best=null;
+  for(let i=0;i<tries.length;i++){st.textContent=`Reading… pass ${i+1} of ${tries.length}`;
+   await worker.setParameters({tessedit_pageseg_mode:tries[i][1],preserve_interword_spaces:'1'});
+   const {data}=await worker.recognize(tries[i][0]);const got=parse(data.text),score=got.length+got.filter(x=>x.match!=='new').length*.5;
+   if(!best||score>best.score)best={score,got,text:data.text};if(best.got.length>=8&&i>=1)break}
+  raw=best.text||'';lines=best.got;
+  st.textContent=lines.length?`Found ${lines.length} priced lines. Check them below.`:'No priced lines found. See what the reader saw below, or add lines by hand.';review();
  }catch(e){st.textContent=e.message}
 }
 function parse(t){
  const skip=/total|subtotal|change|cash|vat|tax|amount due|tendered|card|balance|discount|thank|receipt|store/i;
- const PR=/(\d{1,3}(?:[,.]\d{3})*|\d+)\s?[.,]\s?(\d{2})\s*[A-Z*|_]?\s*$/;
- const clean=x=>x.replace(/[^A-Za-z0-9 .\-\/%]/g,' ').replace(/\b(\d+)6\b/g,'$1G').replace(/\s+/g,' ').trim();
+ const time=/\b\d{1,2}:\d{2}\b/;const PR=/(\d{1,3}(?:[,.]\d{3})*|\d+)\s?[.,]\s?(\d{0,2})\s*[A-Za-z*|_~\-=\"']{0,3}\s*$/;
+ const clean=x=>x.replace(/[^A-Za-z0-9 .\-\/%]/g,' ').replace(/(\d)O(?=\d|ML\b|G\b|KG\b)/g,'$10').replace(/\b(\d+)6\b/g,'$1G').replace(/\s+/g,' ').trim();
  const item=(name,price)=>{const q=quick(name+' 0');return{name,price,qty:q.qty||0,unit:q.unit||'g',match:best(name),use:true}};
  const out=[],names=[],prices=[];
- t.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{if(skip.test(l))return;
-  const pm=l.match(PR),price=pm?n(pm[1].replace(/[,.]/g,'')+'.'+pm[2]):0,name=clean(pm?l.slice(0,pm.index):l),letters=(name.match(/[A-Za-z]/g)||[]).length;
+ t.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{if(skip.test(l)||time.test(l))return;
+  const pm=l.match(PR),price=pm?n(pm[1].replace(/[,.]/g,'')+'.'+(pm[2]||'0').padEnd(2,'0')):0,name=clean(pm?l.slice(0,pm.index):l),letters=(name.match(/[A-Za-z]/g)||[]).length;
   if(pm&&letters>=3)out.push(item(name,price));else if(pm)prices.push(price);else if(letters>=3&&!/^\d{4}-/.test(l))names.push(name)});
  // names and prices read as separate columns: pair them in order
  if(prices.length&&names.length)for(let i=0;i<Math.min(names.length,prices.length);i++)out.push(item(names[names.length-Math.min(names.length,prices.length)+i],prices[i]));
@@ -288,7 +310,8 @@ function review(){
   <div><label>Unit</label><select data-x="${x}" data-k="unit">${opt(PACKU,l.unit)}</select></div></div>
   <label>Update which pantry item?</label><select data-x="${x}" data-k="match"><option value="new">Add as new ingredient</option>${S.ing.map(i=>`<option value="${i.id}" ${i.id===l.match?'selected':''}>${esc(i.name)}</option>`).join('')}</select>
  </div>`).join('')}
- ${lines.length?'<div class="btns"><button id="apply">Save to pantry</button><button class="ghost" id="clr">Discard</button></div>':''}`;
+ <div class="btns"><button class="ghost" id="addl">+ Add a line by hand</button>${lines.length?'<button id="apply">Save to pantry</button><button class="ghost" id="clr">Discard</button>':''}</div>`;
+ $('#addl').onclick=()=>{lines.push({name:'',price:0,qty:0,unit:'g',match:'new',use:true});review()};
  rv.querySelectorAll('[data-k]').forEach(e=>e.onchange=()=>{const l=lines[e.dataset.x],k=e.dataset.k;l[k]=e.type==='checkbox'?e.checked:(k==='price'||k==='qty')?n(e.value):e.value});
  const ap=$('#apply');if(ap)ap.onclick=()=>{let c=0,miss=0;lines.filter(l=>l.use).forEach(l=>{
    if(!l.qty){miss++;return}let id=l.match;
@@ -301,7 +324,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 5 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>

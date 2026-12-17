@@ -319,10 +319,18 @@ async function ocr(file){
    // after a few readings, combine them: when the combination adds up to the total, stop
    if(i>=2){const f=fuse(reads);if(f.ok){best={score:2000,got:f,text:best.text,ok:true};break}}}
   if(!best.ok&&reads.length>1){const f=fuse(reads);if(f.length>=best.got.length*.8)best={...best,got:f}}
+  if(!best.ok){const g=best.got.map(x=>({...x}));g.total=best.got.total;if(repair(g,g.total))best={...best,got:g,ok:true}}
   raw=best.text||'';lines=best.got;
   st.textContent=lines.length?`Found ${lines.length} priced lines`+(best.ok?' (they add up to the receipt total ✓).':'. Check them below.'):'No priced lines found. See what the reader saw below, or add lines by hand.';review();
  }catch(e){st.textContent=e.message}
 }
+/* when the items miss the total by a leading digit on one price (1,497.88 read as 497.88, or a size glued on), fix that one price */
+function repair(items,total){if(total==null||!items.length)return false;const T=Math.round(total*100),S=items.reduce((a,x)=>a+Math.round(x.price*100),0),D=T-S;if(!D)return true;
+ const fx=[];items.forEach((it,i)=>{const c=Math.round(it.price*100),int=String(Math.floor(it.price)),cents=c%100;
+  for(let d=1;d<=99;d++){const nv=+(String(d)+int)*100+cents;fx.push([i,nv,nv-c])}
+  for(let k=1;k<int.length&&k<=3;k++){const nv=+int.slice(k)*100+cents;fx.push([i,nv,nv-c])}});
+ const one=fx.filter(f=>f[2]===D),two=[];if(!one.length)for(let x=0;x<fx.length;x++)for(let y=x+1;y<fx.length;y++)if(fx[x][0]!==fx[y][0]&&fx[x][2]+fx[y][2]===D){two.push([fx[x],fx[y]]);if(two.length>1)break}
+ const sol=one.length===1?[one[0]]:!one.length&&two.length===1?two[0]:null;if(!sol)return false;sol.forEach(([i,nv])=>items[i].price=nv/100);return true}
 /* several readings of one receipt -> one list. Items are lined up by name; each takes the price most readings agree on,
    and when the receipt's total is known, the combination of candidate prices that adds up to it wins */
 function fuse(reads){
@@ -367,18 +375,18 @@ function parse(t){
   const a=amountAt(l);
   if(TOTRE.test(l)&&!SUBRE.test(l)&&a&&total==null){total=a.v;pending=null;continue}
   if(SUBRE.test(l)&&a){sub=a.v;pending=null;continue}
-  if(SKIP.test(l)||/\b\d{1,2}:\d{2}\b/.test(l)||/^\D*\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}/.test(l)||/^\d{8,}$/.test(l.replace(/\s/g,''))){if(!a)pending=null;continue}
+  if(SKIP.test(l)||(/\d\s*%/.test(l)&&(l.replace(/\d.*$/,'').match(/[A-Za-z]/g)||[]).length<=4)||/\b\d{1,2}:\d{2}\b/.test(l)||/^\D*\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}/.test(l)||/^\d{8,}$/.test(l.replace(/\s/g,''))){if(!a)pending=null;continue}
   if(!a){if(letters(l)>=3)pending=clean(l),names.push(pending);continue}
   let left=l.slice(0,a.at).replace(/\s+[PpFf1]\s*$/,'').trim();
   // "2 x 45.00" before the amount: a quantity line that belongs to the name above it
-  const qm=left.match(/^(.*?)(\d{1,3})\s*[xX×@*]+\s*((?:\d{1,3}[.,])?\d+[.,]\d{1,2})\s*$/);
+  const qm=left.match(/^(.*?)([\dOoIl]{1,3})\s*[xX×@*]+\s*((?:\d{1,3}[.,])?\d+[.,]\d{1,2})\s*[A-Za-z*|]{0,2}\s*$/);
   let price=a.v;
-  if(qm){const q=+qm[2],u=n(qm[3].replace(/[.,](?=\d{3})/g,'').replace(',','.'));if(q*u>0&&Math.abs(q*u-price)>.01&&String(price.toFixed(2)).replace('.','').includes(String((q*u).toFixed(2)).replace('.','')))price=Math.round(q*u*100)/100;
+  if(qm){const q=+qm[2].replace(/[Oo]/g,'0').replace(/[Il]/g,'1')||1,u=n(qm[3].replace(/[.,](?=\d{3})/g,'').replace(',','.'));if(q*u>0&&Math.abs(q*u-price)>.01&&String(price.toFixed(2)).replace('.','').includes(String((q*u).toFixed(2)).replace('.','')))price=Math.round(q*u*100)/100;
    const own=clean(qm[1]);if(letters(own)>=3){out.push(item(own,price));pending=null;continue}
    if(pending){out.push(item(pending,price));pending=null}continue}
   const name=clean(left);
   if(letters(name)>=3){out.push(item(name,price));pending=null}
-  else if(pending&&letters(name)===0){out.push(item(pending,price));pending=null}
+  else if(pending&&letters(name)<=2){out.push(item(pending,price));pending=null}
   else prices.push(price);
  }
  // names and prices read as separate columns: pair them in order
@@ -411,7 +419,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 7 (reader runs on your phone)</p><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 8 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>

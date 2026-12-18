@@ -80,11 +80,12 @@ function calc(r){
  const flourW=rows.filter(x=>x.flour).reduce((a,x)=>a+x.g,0);
  const doughW=rows.reduce((a,x)=>a+x.g,0);
  const ingCost=rows.reduce((a,x)=>a+x.cost,0);
- const good=n(r.yield)*(1-n(r.loss)/100);
- const pkgCost=n(r.pkg)*n(r.yield)+n(r.other);
+ const Y=n(r.scoop)?Math.floor(doughW/n(r.scoop)):n(r.yield);
+ const good=Y*(1-n(r.loss)/100);
+ const pkgCost=n(r.pkg)*Y+n(r.other);
  const batchCost=ingCost+pkgCost, unit=good?batchCost/good:0, price=n(r.price);
  return{rows,flourW,doughW,ingCost,pkgCost,batchCost,good,unit,price,missing:rows.filter(x=>x.noprice).length,bad:rows.filter(x=>x.bad).length,
-  profit:price-unit,margin:price?(price-unit)/price*100:0,markup:unit?(price-unit)/unit*100:0,food:price?unit/price*100:0,pieceW:n(r.yield)?doughW/n(r.yield):0};
+  profit:price-unit,margin:price?(price-unit)/price*100:0,markup:unit?(price-unit)/unit*100:0,food:price?unit/price*100:0,pieceW:Y?doughW/Y:0,Y};
 }
 function multiplier(c){const v=n(scale.val);return scale.mode==='batch'?v:scale.mode==='flour'?(c.flourW?v/c.flourW:0):(c.good?v/c.good:0)}
 
@@ -93,7 +94,7 @@ function render(){({recipes:Recipes,recipe:Recipe,edit:Edit,pantry:Pantry,shop:S
 
 function Recipes(){
  app.innerHTML=`<h2>My recipes</h2>
- <div class="card list">${S.rec.map(r=>{const c=calc(r);return`<div class="item"><div><b>${esc(r.name)}</b><div class="muted">${n(r.yield)?f(r.yield,0)+' pcs/batch · '+m(c.unit)+' per cookie · '+f(c.margin)+'% margin':'Set cookies per batch'}${c.missing?` · <span class="up">${c.missing} prices missing</span>`:''}</div></div><button class="ghost" data-o="${r.id}">Open</button></div>`}).join('')||'<p class="muted">No recipes yet.</p>'}</div>
+ <div class="card list">${S.rec.map(r=>{const c=calc(r);return`<div class="item"><div><b>${esc(r.name)}</b><div class="muted">${c.Y?f(c.Y,0)+' pcs/batch · '+m(c.unit)+' per cookie · '+f(c.margin)+'% margin':'Set cookies per batch'}${c.missing?` · <span class="up">${c.missing} prices missing</span>`:''}</div></div><button class="ghost" data-o="${r.id}">Open</button></div>`}).join('')||'<p class="muted">No recipes yet.</p>'}</div>
  <div class="btns"><button id="add">+ New recipe</button></div>`;
  app.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{scale={mode:'batch',val:1};go('recipe',b.dataset.o)});
  $('#add').onclick=()=>{const r={id:uid(),name:'New cookie',yield:12,pkg:0,other:0,loss:0,price:0,items:[]};S.rec.push(r);save();go('edit',r.id)};
@@ -105,7 +106,7 @@ function Recipe(){
  const modes=[['batch','Batches'],['flour','Flour weight (g)'],['yield','Cookies wanted']];
  const parts=c.rows.map(x=>({name:x.name,cost:x.cost})).concat(c.pkgCost?[{name:'Packaging & extras',cost:c.pkgCost}]:[]).sort((a,b)=>b.cost-a.cost),max=Math.max(...parts.map(x=>x.cost),0.0001);
  const target=n(r.target||40),sugg=c.unit/(1-Math.min(target,95)/100),be=c.profit>0?Math.ceil(c.batchCost/c.price):'—';
- const warn=[c.missing&&`${c.missing} ingredient${c.missing>1?'s have':' has'} no price yet. Add it in Pantry or scan a receipt.`,c.bad&&`${c.bad} amount${c.bad>1?'s':''} can't be converted to the pack's unit. Set a weight per piece or density in Pantry.`,!n(r.yield)&&'Set cookies per batch in Edit to see per-cookie numbers.'].filter(Boolean);
+ const warn=[c.missing&&`${c.missing} ingredient${c.missing>1?'s have':' has'} no price yet. Add it in Pantry or scan a receipt.`,c.bad&&`${c.bad} amount${c.bad>1?'s':''} can't be converted to the pack's unit. Set a weight per piece or density in Pantry.`,!c.Y&&'Set cookies per batch or scoop size in Edit to see per-cookie numbers.'].filter(Boolean);
  app.innerHTML=`<h2>${esc(r.name)}</h2>${warn.map(w=>`<p class="tag">${w}</p>`).join('')}
  <div class="kpis">
   <div class="kpi"><span>Cost per cookie</span><b>${m(c.unit)}</b></div>
@@ -116,7 +117,7 @@ function Recipe(){
  <div class="card"><h3>Scale this recipe</h3>
   <div class="seg">${modes.map(([v,l])=>`<button data-m="${v}" class="${scale.mode===v?'on':''}">${l}</button>`).join('')}</div>
   <label for="sv">${scale.mode==='batch'?'Number of batches (1 = original)':scale.mode==='flour'?'Total flour you will use, in grams (baker\u2019s % keeps every ratio)':'How many good cookies you need'}</label>
-  ${scale.mode==='yield'&&!c.good?`<p class="tag">This recipe has no cookies per batch yet, so it can't work out how many batches you need. Tap Edit and fill in "Cookies per batch".</p>`:''}<input id="sv" type="number" inputmode="decimal" value="${esc(scale.val)}">
+  ${scale.mode==='yield'&&!c.good?`<p class="tag">This recipe has no cookies per batch yet, so it can't work out how many batches you need. Tap Edit and fill in "Scoop size" or "Cookies per batch".</p>`:''}<input id="sv" type="number" inputmode="decimal" value="${esc(scale.val)}">
   <p class="muted">Multiplier ×${f(k,3)} → ${f(c.good*k,0)} good cookies · ${f(c.doughW*k/1000,2)} kg dough</p>
   <div class="scroll"><table><thead><tr><th>Ingredient</th><th>Baker's %</th><th>Amount</th><th>Cost</th></tr></thead><tbody>
   ${c.rows.map(x=>`<tr><td>${esc(x.name)}${x.flour?' · flour':''}</td><td>${c.flourW&&x.g?f(x.g/c.flourW*100)+'%':'—'}</td><td>${f(n(x.amt)*k,x.u==='pc'?1:2)} ${esc(x.u)}</td><td>${x.noprice?'<span class="up">no price</span>':m(x.cost*k)}</td></tr>`).join('')}
@@ -160,7 +161,8 @@ function Edit(){
  app.innerHTML=`<h2>Edit recipe</h2><div class="card">
  <label for="nm">Name</label><input id="nm" value="${esc(r.name)}">
  <div class="row">
-  <div><label for="yl">Cookies per batch</label><input id="yl" type="number" inputmode="decimal" value="${r.yield||''}"></div>
+  <div><label for="sc">Scoop size (g of dough per cookie)</label><input id="sc" type="number" inputmode="decimal" value="${r.scoop||''}" placeholder="e.g. 50"></div>
+  <div><label for="yl">Cookies per batch${n(r.scoop)?' (worked out from scoop)':''}</label><input id="yl" type="number" inputmode="decimal" value="${n(r.scoop)?calc(r).Y:(r.yield||'')}" ${n(r.scoop)?'disabled':''}></div>
   <div><label for="pr">Selling price / cookie</label><input id="pr" type="number" inputmode="decimal" value="${r.price||''}"></div>
   <div><label for="pk">Packaging / cookie</label><input id="pk" type="number" inputmode="decimal" value="${r.pkg||''}"></div>
   <div><label for="ot">Other cost / batch (box, gas)</label><input id="ot" type="number" inputmode="decimal" value="${r.other||''}"></div>
@@ -171,8 +173,8 @@ function Edit(){
  <div class="btns"><button class="ghost" id="ai" ${S.ing.length?'':'disabled'}>+ Ingredient</button></div>
  ${S.ing.length?'':'<p class="muted">Add ingredients in Pantry first.</p>'}</div>
  <div class="btns"><button id="done">Save</button><button class="x" id="rm">Delete recipe</button></div>`;
- const up=()=>{r.name=$('#nm').value;r.yield=n($('#yl').value);r.price=n($('#pr').value);r.pkg=n($('#pk').value);r.other=n($('#ot').value);r.loss=n($('#ls').value);save()};
- app.querySelectorAll('#nm,#yl,#pr,#pk,#ot,#ls').forEach(e=>e.onchange=up);
+ const up=()=>{r.name=$('#nm').value;r.scoop=n($('#sc').value);if(!r.scoop)r.yield=n($('#yl').value);r.price=n($('#pr').value);r.pkg=n($('#pk').value);r.other=n($('#ot').value);r.loss=n($('#ls').value);save()};
+ app.querySelectorAll('#nm,#yl,#pr,#pk,#ot,#ls').forEach(e=>e.onchange=up);$('#sc').onchange=()=>{up();render()};
  app.querySelectorAll('[data-k]').forEach(e=>e.onchange=()=>{const it=r.items[e.dataset.x],k=e.dataset.k;it[k]=e.type==='checkbox'?e.checked:k==='amt'?n(e.value):e.value;if(k==='ing'){it.u=ing(it.ing).unit==='pc'?'pc':'g';render()}save()});
  app.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const x=+b.dataset.del,gone=r.items.splice(x,1)[0];save();render();toast('Ingredient removed',()=>r.items.splice(x,0,gone))});
  $('#ai').onclick=()=>{r.items.push({ing:S.ing[0].id,amt:0,u:S.ing[0].unit==='pc'?'pc':'g'});save();render()};
@@ -425,7 +427,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 10 (reader runs on your phone)</p><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 11 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>

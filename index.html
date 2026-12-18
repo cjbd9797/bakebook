@@ -116,7 +116,7 @@ function Recipe(){
  <div class="card"><h3>Scale this recipe</h3>
   <div class="seg">${modes.map(([v,l])=>`<button data-m="${v}" class="${scale.mode===v?'on':''}">${l}</button>`).join('')}</div>
   <label for="sv">${scale.mode==='batch'?'Number of batches (1 = original)':scale.mode==='flour'?'Total flour you will use, in grams (baker\u2019s % keeps every ratio)':'How many good cookies you need'}</label>
-  <input id="sv" type="number" inputmode="decimal" value="${esc(scale.val)}">
+  ${scale.mode==='yield'&&!c.good?`<p class="tag">This recipe has no cookies per batch yet, so it can't work out how many batches you need. Tap Edit and fill in "Cookies per batch".</p>`:''}<input id="sv" type="number" inputmode="decimal" value="${esc(scale.val)}">
   <p class="muted">Multiplier ×${f(k,3)} → ${f(c.good*k,0)} good cookies · ${f(c.doughW*k/1000,2)} kg dough</p>
   <div class="scroll"><table><thead><tr><th>Ingredient</th><th>Baker's %</th><th>Amount</th><th>Cost</th></tr></thead><tbody>
   ${c.rows.map(x=>`<tr><td>${esc(x.name)}${x.flour?' · flour':''}</td><td>${c.flourW&&x.g?f(x.g/c.flourW*100)+'%':'—'}</td><td>${f(n(x.amt)*k,x.u==='pc'?1:2)} ${esc(x.u)}</td><td>${x.noprice?'<span class="up">no price</span>':m(x.cost*k)}</td></tr>`).join('')}
@@ -141,7 +141,7 @@ function Recipe(){
   <p>Suggested price: <b>${m(sugg)}</b> per cookie</p>
  </div>
  <div class="btns"><button id="ed">Edit recipe</button><button class="ghost" id="dup">Duplicate</button><button class="ghost" id="bk">Back</button></div>`;
- app.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{scale.mode=b.dataset.m;scale.val=scale.mode==='batch'?1:scale.mode==='flour'?Math.round(c.flourW):Math.round(c.good);render()});
+ app.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{const kk=multiplier(c)||1;scale.mode=b.dataset.m;scale.val=scale.mode==='batch'?+kk.toFixed(3):scale.mode==='flour'?Math.round(c.flourW*kk):Math.round(c.good*kk);render()});
  $('#sv').onchange=e=>{scale.val=e.target.value;render()};
  $('#tm').onchange=e=>{r.target=n(e.target.value);save();render()};
  $('#ed').onclick=()=>go('edit',r.id);$('#bk').onclick=()=>go('recipes');
@@ -425,7 +425,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 9 (reader runs on your phone)</p><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 10 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>

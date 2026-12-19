@@ -230,10 +230,11 @@ function Shop(){
  <div class="card"><label for="sa">Add an item — e.g. <i>Eggs 2 dozen 190</i></label>
  <div class="row" style="grid-template-columns:minmax(0,1fr) auto"><input id="sa" placeholder="Name  quantity  price"><button id="sb">Add</button></div>
  <p class="muted">Or open a recipe, set the batches, and tap <b>Add to shopping list</b>.</p></div>
- <div class="card list">${S.shop.map(s=>`<div class="item"><label class="flag" style="font-size:16px;color:var(--ink);flex:1"><input type="checkbox" data-t="${s.id}" ${s.done?'checked':''}><span class="${s.done?'done':''}"><b>${esc(s.name)}</b><br><span class="muted">${s.ing?`need ${f(s.need,0)} ${esc(s.nu)} · ${s.packs||'?'} pack${s.packs===1?'':'s'}`:esc(s.qty||'')}${s.price?' · '+m(amt(s)):''}</span></span></label><button class="x" data-r="${s.id}" aria-label="remove">✕</button></div>`).join('')||'<p class="muted">Nothing on the list.</p>'}</div>
+ <div class="card list">${S.shop.map(s=>`<div class="item"><label class="flag" style="font-size:16px;color:var(--ink);flex:1"><input type="checkbox" data-t="${s.id}" ${s.done?'checked':''}><span class="${s.done?'done':''}"><b>${esc(s.name)}</b><br><span class="muted">${s.ing?`need ${f(s.need,0)} ${esc(s.nu)} · ${s.packs||'?'} pack${s.packs===1?'':'s'}`:esc(s.qty||'')}${s.price?' · '+m(amt(s)):''}</span></span></label><button class="x" data-r="${s.id}" aria-label="remove">✕</button></div><div class="row" style="grid-template-columns:1fr 1fr;margin:-4px 0 10px 34px;gap:8px"><label style="font-size:13px">Packs<input type="number" inputmode="decimal" data-sp="${s.id}" data-f="packs" value="${s.packs||''}" placeholder="1"></label><label style="font-size:13px">Price per pack<input type="number" inputmode="decimal" data-sp="${s.id}" data-f="price" value="${s.price||''}" placeholder="0.00"></label></div>`).join('')||'<p class="muted">Nothing on the list.</p>'}</div>
  <div class="btns">${S.shop.some(s=>s.done)?'<button class="ghost" id="cl">Clear bought</button>':''}</div>`;
  const add=()=>{const v=$('#sa').value.trim();if(!v)return;const q=quick(v);S.shop.unshift({id:uid(),name:q.name||v,qty:q.qty?q.qty+' '+(q.unit||''):'',price:q.price||0,packs:1,done:false});save();render()};
  $('#sb').onclick=add;$('#sa').onkeydown=e=>{if(e.key==='Enter')add()};
+ app.querySelectorAll('[data-sp]').forEach(e=>e.onchange=()=>{const it=S.shop.find(s=>s.id===e.dataset.sp);it[e.dataset.f]=n(e.value)||(e.dataset.f==='packs'?1:0);save();render()});
  app.querySelectorAll('[data-t]').forEach(c=>c.onchange=()=>{S.shop.find(s=>s.id===c.dataset.t).done=c.checked;save();render()});
  app.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{const at=S.shop.findIndex(s=>s.id===b.dataset.r),g=S.shop.splice(at,1)[0];save();render();toast('Removed',()=>S.shop.splice(at,0,g))});
  const cl=$('#cl');if(cl)cl.onclick=()=>{const old=S.shop.slice();S.shop=S.shop.filter(s=>!s.done);save();render();toast('Cleared bought items',()=>{S.shop=old})};
@@ -427,7 +428,7 @@ function review(){
 
 /* ---------- backup ---------- */
 function More(){
- app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 11 (reader runs on your phone)</p><div class="card">
+ app.innerHTML=`<h2>Backup & settings</h2><p class="muted">App version 12 (reader runs on your phone)</p><div class="card">
  <label for="cu">Currency symbol</label><input id="cu" value="${esc(S.cur)}"></div>
  <div class="card"><h3>Backup</h3><p class="muted">Everything lives only on this phone. Copy the backup and keep it somewhere private once in a while.</p>
  <textarea id="bk" rows="5"></textarea>
